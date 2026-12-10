@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -17,8 +17,32 @@ OPENING = time(6, 0)
 LAST_START = time(12, 0)
 
 
+class AppointmentNewPatient(BaseModel):
+    first_name: str
+    last_name: str
+    dni: str
+    date_of_birth: date
+    phone: str
+
+    @field_validator("first_name", "last_name", "dni", "phone")
+    @classmethod
+    def validate_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Este dato es obligatorio")
+        return value
+
+    @field_validator("dni")
+    @classmethod
+    def validate_dni(cls, value: str) -> str:
+        if not value.isdigit():
+            raise ValueError("El DNI debe contener solo números")
+        return value
+
+
 class AppointmentCreate(BaseModel):
-    patient_id: str
+    patient_id: str | None = None
+    new_patient: AppointmentNewPatient | None = None
     date: date
     time: str
 
@@ -175,29 +199,58 @@ async def list_appointments(
 async def create_appointment(payload: AppointmentCreate, current_user: UserSchema = Depends(require_active_user)):
     if current_user.role not in ("admin", "secretary", "company", "patient"):
         raise HTTPException(status_code=403, detail="No tenés permiso para reservar turnos")
+    if bool(payload.patient_id) == bool(payload.new_patient):
+        raise HTTPException(status_code=422, detail="Seleccioná un paciente registrado o ingresá los datos del paciente nuevo")
+    if payload.new_patient and current_user.role not in ("admin", "secretary"):
+        raise HTTPException(status_code=403, detail="Solo administración y secretaría pueden registrar un paciente nuevo desde el calendario")
     start_at = _slot_start(payload.date, payload.time)
     end_at = start_at + timedelta(minutes=SLOT_MINUTES)
     db = _db()
     appointment_id = str(uuid.uuid4())
     try:
-        patient = db.execute(text("SELECT id, user_id, company_id FROM patients WHERE id = :pid FOR UPDATE"),
-                             {"pid": payload.patient_id}).mappings().first()
-        if not patient:
-            raise HTTPException(status_code=404, detail="No se encontró el paciente seleccionado")
-        if current_user.role == "patient" and patient["user_id"] != current_user.id:
-            raise HTTPException(status_code=403, detail="Solo podés reservar para vos")
-        if current_user.role == "company":
-            company_id = _company_id(db, current_user.id)
-            if not company_id or str(patient["company_id"]) != company_id:
-                raise HTTPException(status_code=403, detail="Solo podés reservar para empleados de tu empresa")
+        if payload.new_patient:
+            details = payload.new_patient
+            patient_id = str(uuid.uuid4())
+            duplicate = db.execute(text("SELECT id FROM patients WHERE dni = :dni LIMIT 1"), {"dni": details.dni}).first()
+            if duplicate:
+                raise HTTPException(status_code=409, detail="Ya existe un paciente con ese DNI. Buscalo en la lista de pacientes registrados.")
+            db.execute(text("""
+                INSERT INTO patients (
+                    id, first_name, last_name, dni, date_of_birth, phone,
+                    address, social_security, company_id, user_id, patient_status
+                ) VALUES (
+                    :id, :first_name, :last_name, :dni, :date_of_birth, :phone,
+                    NULL, NULL, NULL, NULL, 'En proceso'
+                )
+            """), {
+                "id": patient_id,
+                "first_name": details.first_name.strip(),
+                "last_name": details.last_name.strip(),
+                "dni": details.dni.strip(),
+                "date_of_birth": details.date_of_birth.isoformat(),
+                "phone": details.phone.strip(),
+            })
+            patient = {"id": patient_id, "company_id": None}
+        else:
+            patient_id = payload.patient_id
+            patient = db.execute(text("SELECT id, user_id, company_id FROM patients WHERE id = :pid FOR UPDATE"),
+                                 {"pid": patient_id}).mappings().first()
+            if not patient:
+                raise HTTPException(status_code=404, detail="No se encontró el paciente seleccionado")
+            if current_user.role == "patient" and patient["user_id"] != current_user.id:
+                raise HTTPException(status_code=403, detail="Solo podés reservar para vos")
+            if current_user.role == "company":
+                company_id = _company_id(db, current_user.id)
+                if not company_id or str(patient["company_id"]) != company_id:
+                    raise HTTPException(status_code=403, detail="Solo podés reservar para empleados de tu empresa")
         db.execute(text("""
             INSERT INTO appointments (id, patient_id, created_by_user_id, company_id, start_at, end_at, active_slot, status)
             VALUES (:id, :pid, :uid, :cid, :start_at, :end_at, :slot, 'booked')
-        """), {"id": appointment_id, "pid": payload.patient_id, "uid": current_user.id,
+        """), {"id": appointment_id, "pid": patient_id, "uid": current_user.id,
                "cid": patient["company_id"], "start_at": start_at, "end_at": end_at, "slot": start_at})
         db.commit()
-        return {"id": appointment_id, "patient_id": payload.patient_id, "start_at": start_at.isoformat(),
-                "end_at": end_at.isoformat(), "status": "booked"}
+        return {"id": appointment_id, "patient_id": patient_id, "start_at": start_at.isoformat(),
+                "end_at": end_at.isoformat(), "status": "booked", "patient_created": bool(payload.new_patient)}
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="Ese horario ya fue reservado. Elegí otro turno disponible.")
