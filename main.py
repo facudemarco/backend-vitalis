@@ -6,6 +6,7 @@ from routers.users import router as routerUsers
 from routers.companies import router as routerCompanies
 from routers.patients import router as routerPatients
 from routers.medical_records import router as routerMedicalRecords
+from routers.medical_record_psychotechnical import router as routerPsychophysicalMedicalRecords
 from routers.studies import router as routerStudies
 from routers.support import router as routerSupport
 from routers.appointments import router as routerAppointments
@@ -48,6 +49,7 @@ app.include_router(routerUsers)
 app.include_router(routerCompanies)
 app.include_router(routerPatients)
 app.include_router(routerMedicalRecords)
+app.include_router(routerPsychophysicalMedicalRecords)
 app.include_router(routerStudies)
 app.include_router(routerSupport)
 app.include_router(routerAppointments)
