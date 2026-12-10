@@ -1,4 +1,4 @@
-"""Private psychotechnical medical records for Vitalis staff only."""
+"""Private psychophysical medical records for Vitalis staff only."""
 import json
 import uuid
 from datetime import datetime
@@ -13,14 +13,14 @@ from Database.getConnection import getConnectionForLogin
 from models.user import UserSchema
 
 router = APIRouter(
-    prefix="/medical-records-psychotechnical",
-    tags=["Internal psychotechnical medical records"],
+    prefix="/medical-records-psychophysical",
+    tags=["Internal psychophysical medical records"],
 )
 
 StaffRole = Depends(require_roles("admin", "secretary", "professional"))
 
 
-class PsychotechnicalRecordInput(BaseModel):
+class PsychophysicalRecordInput(BaseModel):
     record_data: dict[str, Any] = Field(default_factory=dict)
     status: Literal["draft", "completed"] = "draft"
 
@@ -73,7 +73,7 @@ async def list_patient_records(
 @router.post("/patient/{patient_id}", status_code=201)
 async def create_patient_record(
     patient_id: str,
-    payload: PsychotechnicalRecordInput,
+    payload: PsychophysicalRecordInput,
     current_user: UserSchema = StaffRole,
 ):
     db = getConnectionForLogin()
@@ -125,7 +125,7 @@ async def create_patient_record(
 @router.put("/{record_id}")
 async def update_patient_record(
     record_id: str,
-    payload: PsychotechnicalRecordInput,
+    payload: PsychophysicalRecordInput,
     current_user: UserSchema = StaffRole,
 ):
     db = getConnectionForLogin()
@@ -137,7 +137,7 @@ async def update_patient_record(
             {"id": record_id},
         ).mappings().first()
         if not exists:
-            raise HTTPException(status_code=404, detail="Psychotechnical record not found")
+            raise HTTPException(status_code=404, detail="Psychophysical record not found")
         db.execute(
             text("""
                 UPDATE medical_record_psychotechnical
