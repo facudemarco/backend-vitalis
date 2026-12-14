@@ -93,6 +93,46 @@ class MedicalRecordSaveTests(unittest.TestCase):
         for field, value in data.items():
             self.assertEqual(read.json()[0]["medical_record_data"][field], value)
 
+    def test_silent_corruption_rolls_back_create_and_update(self):
+        with self.engine.begin() as db:
+            db.execute(text("CREATE TRIGGER damage_insert AFTER INSERT ON medical_record_data BEGIN UPDATE medical_record_data SET complete_name = NULL WHERE id = NEW.id; END"))
+        response = self.save({"complete_name": "Prueba"})
+        self.assertEqual(response.status_code, 503)
+        with self.engine.begin() as db:
+            self.assertEqual(db.execute(text("SELECT COUNT(*) FROM medical_record")).scalar(), 0)
+            db.execute(text("DROP TRIGGER damage_insert"))
+        created = self.save({"complete_name": "Anterior"})
+        self.assertEqual(created.status_code, 200)
+        with self.engine.begin() as db:
+            db.execute(text("CREATE TRIGGER damage_update AFTER UPDATE ON medical_record_data BEGIN UPDATE medical_record_data SET complete_name = NULL WHERE id = NEW.id; END"))
+        response = self.save({"complete_name": "Nuevo"}, record_id=created.json()["id"])
+        self.assertEqual(response.status_code, 503)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(text("SELECT complete_name FROM medical_record_data")).scalar(), "Anterior")
+
+    def test_duplicate_rows_prevent_ambiguous_update_and_roll_back(self):
+        created = self.save({"complete_name": "Anterior"})
+        record_id = created.json()["id"]
+        with self.engine.begin() as db:
+            db.execute(text("INSERT INTO medical_record_data (id, medical_record_id, complete_name) VALUES ('duplicate', :rid, 'Anterior')"), {"rid": record_id})
+        response = self.save({"complete_name": "Nuevo"}, record_id=record_id)
+        self.assertEqual(response.status_code, 503)
+        with self.engine.connect() as db:
+            names = db.execute(text("SELECT complete_name FROM medical_record_data WHERE medical_record_id = :rid"), {"rid": record_id}).scalars().all()
+        self.assertEqual(names, ["Anterior", "Anterior"])
+
+    def test_unknown_fields_are_rejected_before_writing(self):
+        response = self.save({"complete_name": "Prueba", "unknown_field": "value"})
+        self.assertEqual(response.status_code, 422)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(text("SELECT COUNT(*) FROM medical_record")).scalar(), 0)
+
+    def test_literal_string_is_preserved(self):
+        response = self.save({"complete_name": "string"})
+        self.assertEqual(response.status_code, 200)
+        with self.engine.connect() as db:
+            self.assertEqual(db.execute(text("SELECT complete_name FROM medical_record_data")).scalar(), "string")
+
     def test_create_with_empty_education_and_large_phone_succeeds(self):
         response = self.save({"education_level": "", "sector": "Mecánica", "phone": 2475425992})
         self.assertEqual(response.status_code, 200, response.text)
