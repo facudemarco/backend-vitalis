@@ -12,7 +12,7 @@ from models.medical_record import MedicalRecordFullRequest, MedicalRecordFullRes
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text, inspect
+from sqlalchemy import create_engine, text, inspect, event
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -24,11 +24,15 @@ from services import medical_record_validation as validation
 class MedicalRecordSaveTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        # SQLite does not accept MySQL fractional-second CURRENT_TIMESTAMP syntax.
+        @event.listens_for(self.engine, "before_cursor_execute", retval=True)
+        def sqlite_timestamp(_conn, _cursor, statement, parameters, _context, _many):
+            return statement.replace("CURRENT_TIMESTAMP(6)", "CURRENT_TIMESTAMP"), parameters
         with self.engine.begin() as db:
             db.execute(text("CREATE TABLE patients (id TEXT PRIMARY KEY, company_id TEXT, user_id TEXT, patient_status TEXT)"))
             db.execute(text("INSERT INTO patients VALUES ('patient', NULL, 'patient-user', 'En Proceso')"))
-            db.execute(text("CREATE TABLE medical_record (id TEXT PRIMARY KEY, patient_id TEXT)"))
-            db.execute(text("CREATE TABLE medical_record_data (id TEXT PRIMARY KEY, medical_record_id TEXT, complete_name TEXT, company_name TEXT, phone INTEGER, education_level TEXT, sector TEXT, age TEXT)"))
+            db.execute(text("CREATE TABLE medical_record (id TEXT PRIMARY KEY, patient_id TEXT, updated_at TEXT)"))
+            db.execute(text("CREATE TABLE medical_record_data (id TEXT PRIMARY KEY, medical_record_id TEXT, complete_name TEXT, company_name TEXT, dni INTEGER, date_of_birthday TEXT, civil_status TEXT, sons INTEGER, phone INTEGER, education_level TEXT, sector TEXT, age TEXT)"))
         self.schema_missing = False
         self.phone_bigint = True
         self.files = tempfile.TemporaryDirectory()
@@ -68,6 +72,26 @@ class MedicalRecordSaveTests(unittest.TestCase):
         payload = {"patient_id": "patient", "data": json.dumps({"medical_record_data": data})}
         files = {"data_img": ("test.png", b"fake-image", "image/png")} if image else None
         return self.client.request("PUT" if record_id else "POST", f"/medical-records/{record_id or ''}", data=payload, files=files)
+
+    def test_personal_data_survives_create_update_and_reload(self):
+        data = {"complete_name": "Paciente prueba", "company_name": "Empresa", "dni": 12345678,
+                "date_of_birthday": "01/02/1990", "civil_status": "Soltero", "age": "35", "sons": 2}
+        created = self.save(data)
+        self.assertEqual(created.status_code, 200, created.text)
+        record_id = created.json()["id"]
+        read = self.client.get("/medical-records/patient/patient")
+        self.assertEqual(read.status_code, 200, read.text)
+        for field, value in data.items():
+            self.assertEqual(read.json()[0]["medical_record_data"][field], value)
+        data.update({"complete_name": "Otro nombre", "dni": 23456789,
+                     "date_of_birthday": "03/04/1991", "civil_status": "", "sons": 0})
+        updated = self.save(data, record_id=record_id)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        read = self.client.get("/medical-records/patient/patient")
+        self.assertEqual(read.status_code, 200, read.text)
+        data["civil_status"] = None
+        for field, value in data.items():
+            self.assertEqual(read.json()[0]["medical_record_data"][field], value)
 
     def test_create_with_empty_education_and_large_phone_succeeds(self):
         response = self.save({"education_level": "", "sector": "Mecánica", "phone": 2475425992})
