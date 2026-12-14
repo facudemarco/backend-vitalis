@@ -513,7 +513,7 @@ async def get_medical_records_by_patient(
         require_patient_access(db, current_user, patient_id)
         # Get all parent records
         records = db.execute(
-            text("SELECT id, patient_id FROM medical_record WHERE patient_id = :pid"),
+            text("SELECT id, patient_id FROM medical_record WHERE patient_id = :pid ORDER BY updated_at DESC, id DESC"),
             {"pid": patient_id}
         ).mappings().all()
         
@@ -737,7 +737,7 @@ async def update_medical_record(
         preflight_medical_record(db, request_model.model_dump(exclude_unset=True))
 
         # Update parent patient_id (igual que tenias)
-        db.execute(text("UPDATE medical_record SET patient_id = :pid WHERE id = :rid"), {"pid": patient_id, "rid": record_id})
+        db.execute(text("UPDATE medical_record SET patient_id = :pid, updated_at = CURRENT_TIMESTAMP(6) WHERE id = :rid"), {"pid": patient_id, "rid": record_id})
         
         # -------------------------------------------------
         # Lógica de Sub-tablas (Tu loop original)
