@@ -18,12 +18,17 @@ def reject_unknown_fields(raw, model):
     if not isinstance(raw, dict) or not isinstance(model, BaseModel):
         return
     fields = type(model).model_fields
-    if set(raw) - set(fields):
+    # Older clients echo these read-only signature metadata sections. Signature
+    # uploads are sent separately as files and do not use these response fields.
+    response_only = {"medical_record_patient_signatures", "medical_record_medical_responsable_signatures"} if type(model).__name__ == "MedicalRecordFullRequest" else set()
+    if set(raw) - set(fields) - response_only:
         raise HTTPException(status_code=422, detail={
             "code": "medical_record_unknown_fields",
             "message": "La ficha contiene campos que el servidor no reconoce. Actualizá la aplicación o contactá a administración.",
         })
     for name, value in raw.items():
+        if name in response_only:
+            continue
         child = getattr(model, name)
         if isinstance(value, dict) and isinstance(child, BaseModel):
             reject_unknown_fields(value, child)
