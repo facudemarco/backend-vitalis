@@ -96,7 +96,12 @@ class MedicalRecordData(BaseModel):
     @field_validator("education_level", mode="before")
     @classmethod
     def normalize_optional_education(cls, value):
-        return (value.strip() or None) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        normalized = value.strip()
+        if normalized.casefold() in {"", "sin especificar", "no especificado", "no especificada", "no aplica", "-"}:
+            return None
+        return normalized
 
     @field_validator("age", mode="before")
     @classmethod
