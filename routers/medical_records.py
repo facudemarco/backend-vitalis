@@ -85,7 +85,9 @@ def clean_data(data: Any) -> Any:
 
 
 def _validate_required_columns(db, table_name: str, data_dict: dict) -> None:
-    validate_section_data(db, table_name, data_dict)
+    # Los campos clínicos son opcionales; validar que el esquema y los valores sean compatibles,
+    # pero no exigir que cada columna NOT NULL del esquema se complete en el formulario.
+    validate_section_data(db, table_name, data_dict, check_required=False)
 
 
 def _get_professional_id(db, user_id: str) -> Optional[str]:
@@ -161,13 +163,6 @@ async def create_medical_record(
     if editor_user_id and editor_user_id != str(current_user.id):
         raise HTTPException(status_code=409, detail="La sesión cambió de cuenta. Volvé a ingresar con la cuenta original de la ficha.")
     request_model = data
-    personal_data = request_model.medical_record_data
-    if personal_data is None or not personal_data.model_dump(exclude_unset=True):
-        raise HTTPException(
-            status_code=422,
-            detail="No se recibieron los datos personales de la historia clínica. Revisá esa sección y volvé a guardar.",
-        )
-
     db = getConnectionForLogin()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection error")
