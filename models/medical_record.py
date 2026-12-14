@@ -652,7 +652,7 @@ class MedicalRecordFullRequest(BaseModel):
 
         # HTML inputs can submit empty numeric fields as "". Convert blank values
         # before Pydantic validates nested Optional[int]/Optional[float] fields.
-        # This also normalizes blank optional text inputs and Swagger placeholders.
+        # This also normalizes blank optional text inputs.
         def normalize_empty_fields(item: Any) -> Any:
             if isinstance(item, dict):
                 return {key: normalize_empty_fields(field_value) for key, field_value in item.items()}
@@ -660,7 +660,7 @@ class MedicalRecordFullRequest(BaseModel):
                 return [normalize_empty_fields(field_value) for field_value in item]
             if isinstance(item, str):
                 normalized = item.strip()
-                if not normalized or normalized.casefold() == "string":
+                if not normalized:
                     return None
             return item
 
