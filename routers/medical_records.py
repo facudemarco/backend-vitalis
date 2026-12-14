@@ -140,7 +140,7 @@ def delete_physical_file(file_url: str, base_directory: Path):
 @router.post("/", response_model=dict)
 async def create_medical_record(
     patient_id: str = Form(...),
-    data: Json[MedicalRecordFullRequest] = Form(...),
+    data: str = Form(...),
     data_img: UploadFile = File(None),
     firma_medico_evaluador: UploadFile = File(None),
     fecha_medico_evaluador: Optional[date] = Form(None),
@@ -162,7 +162,12 @@ async def create_medical_record(
     """
     if editor_user_id and editor_user_id != str(current_user.id):
         raise HTTPException(status_code=409, detail="La sesión cambió de cuenta. Volvé a ingresar con la cuenta original de la ficha.")
-    request_model = data
+    try:
+        request_model = MedicalRecordFullRequest.model_validate_json(data)
+    except ValidationError as exc:
+        fields = [{"field": ".".join(str(part) for part in error["loc"]), "message": error["msg"]}
+                  for error in exc.errors(include_input=False, include_url=False, include_context=False)]
+        raise HTTPException(status_code=422, detail={"message": "Revisá los datos de la ficha.", "fields": fields})
     db = getConnectionForLogin()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection error")
@@ -708,7 +713,7 @@ async def delete_medical_record(
 async def update_medical_record(
     record_id: str,
     patient_id: str = Form(...),
-    data: Json[MedicalRecordFullRequest] = Form(...),
+    data: str = Form(...),
     data_img: UploadFile = File(None), 
     firma_medico_evaluador: UploadFile = File(None),
     fecha_medico_evaluador: Optional[date] = Form(None),
@@ -723,7 +728,12 @@ async def update_medical_record(
 ):
     if editor_user_id and editor_user_id != str(current_user.id):
         raise HTTPException(status_code=409, detail="La sesión cambió de cuenta. Volvé a ingresar con la cuenta original de la ficha.")
-    request_model = data
+    try:
+        request_model = MedicalRecordFullRequest.model_validate_json(data)
+    except ValidationError as exc:
+        fields = [{"field": ".".join(str(part) for part in error["loc"]), "message": error["msg"]}
+                  for error in exc.errors(include_input=False, include_url=False, include_context=False)]
+        raise HTTPException(status_code=422, detail={"message": "Revisá los datos de la ficha.", "fields": fields})
     db = getConnectionForLogin()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection error")
