@@ -17,10 +17,12 @@ from Database.getConnection import getConnectionForLogin
 from sqlalchemy import text
 from services.patient_access import require_patient_access
 from services.medical_record_validation import validate_section_data, preflight_medical_record, database_save_error
+from services.medical_record_persistence import reject_unknown_fields, verify_persisted
 from datetime import datetime
 from typing import List, Optional, Annotated, Any, Dict
 from pydantic import Json, ValidationError, BeforeValidator
 import json
+import logging
 import uuid
 import os
 import shutil
@@ -70,8 +72,7 @@ DATA_IMAGES_DOMAIN_URL = "https://saludvitalis.org/MdpuF8KsXiRArNlHtl6pXO2XyLSJM
 
 def clean_data(data: Any) -> Any:
     """
-    Recorre recursivamente los datos y convierte placeholders de Swagger
-    como "string" o cadenas vacías en None.
+    Recorre recursivamente los datos y convierte cadenas vacías en None.
     """
     if isinstance(data, dict):
         return {k: clean_data(v) for k, v in data.items()}
@@ -79,7 +80,7 @@ def clean_data(data: Any) -> Any:
         return [clean_data(i) for i in data]
     
     # Lista de valores que consideramos como "sin valor real"
-    if data == "string" or data == "":
+    if data == "":
         return None
     return data
 
@@ -164,6 +165,7 @@ async def create_medical_record(
         raise HTTPException(status_code=409, detail="La sesión cambió de cuenta. Volvé a ingresar con la cuenta original de la ficha.")
     try:
         request_model = MedicalRecordFullRequest.model_validate_json(data)
+        reject_unknown_fields(json.loads(data), request_model)
     except ValidationError as exc:
         fields = [{"field": ".".join(str(part) for part in error["loc"]), "message": error["msg"]}
                   for error in exc.errors(include_input=False, include_url=False, include_context=False)]
@@ -491,6 +493,7 @@ async def create_medical_record(
             """
             db.execute(text(query), resp_sig_data)
 
+        verify_persisted(db, record_id, clean_data(request_model.model_dump(exclude_unset=True)))
         db.commit()
         return {"id": record_id, "detail": "Medical record created successfully"}
 
@@ -542,7 +545,7 @@ async def get_medical_records_by_patient(
             
             # For each sub-table, fetch the row
             # For each sub-table, fetch the row
-            print(f"Fetching sub-tables for medical_record_id: {rec['id']}") # DEBUG log
+
             
             for table in table_names:
                 if table == "medical_record_data_img":
@@ -563,10 +566,8 @@ async def get_medical_records_by_patient(
                         if "id" in row_dict:
                            row_dict["id"] = str(row_dict["id"])
                         full_rec[table] = row_dict
-                    else:
-                        print(f"Table {table}: No record found for medical_record_id={rec_id_str}") # DEBUG log
                 except Exception as e:
-                    print(f"Error fetching table {table} for medical_record_id={rec_id_str}: {e}") # DEBUG log
+                    logging.getLogger(__name__).warning("medical_record_read_failed table=%s exception=%s", table, type(e).__name__)
             
             # Handle medical_record_data_img
             if "medical_record_data" in full_rec and full_rec["medical_record_data"]:
@@ -574,7 +575,7 @@ async def get_medical_records_by_patient(
                 # Ensure existing data ID is string
                 data_id = str(data_dict["id"])
                 
-                print(f"Fetching image for data_id: {data_id}") # DEBUG log
+
                 
                 try:
                     img_row = db.execute(
@@ -587,10 +588,8 @@ async def get_medical_records_by_patient(
                         if "id" in img_dict:
                             img_dict["id"] = str(img_dict["id"])
                         full_rec["medical_record_data_img"] = img_dict
-                    else:
-                        print(f"No image found for medical_record_data_id={data_id}")
                 except Exception as e:
-                    print(f"Error fetching image for data_id={data_id}: {e}")
+                    logging.getLogger(__name__).warning("medical_record_image_read_failed exception=%s", type(e).__name__)
                     
             response_list.append(full_rec)
             
@@ -730,6 +729,7 @@ async def update_medical_record(
         raise HTTPException(status_code=409, detail="La sesión cambió de cuenta. Volvé a ingresar con la cuenta original de la ficha.")
     try:
         request_model = MedicalRecordFullRequest.model_validate_json(data)
+        reject_unknown_fields(json.loads(data), request_model)
     except ValidationError as exc:
         fields = [{"field": ".".join(str(part) for part in error["loc"]), "message": error["msg"]}
                   for error in exc.errors(include_input=False, include_url=False, include_context=False)]
@@ -1011,6 +1011,7 @@ async def update_medical_record(
             except Exception as e:
                 raise HTTPException(status_code=500, detail=f"Error responsable signature update: {e}")
 
+        verify_persisted(db, record_id, clean_data(request_model.model_dump(exclude_unset=True)))
         db.commit()
         return {"detail": "Updated successfully with file management"}
 
