@@ -31,9 +31,12 @@ class TestNewPatientAppointment:
                 CREATE TABLE appointments (
                     id TEXT PRIMARY KEY, patient_id TEXT, created_by_user_id TEXT,
                     company_id TEXT, start_at DATETIME, end_at DATETIME,
-                    active_slot DATETIME UNIQUE, status TEXT
+                    active_slot DATETIME UNIQUE, status TEXT, exam_type TEXT, payment_method TEXT, payment_amount NUMERIC, booking_phone TEXT, payment_status TEXT
                 )
             """))
+        self.config_patch = patch.dict(os.environ, {"VITALIS_PRICE_TRANSFERENCIA": "100", "VITALIS_PRICE_EFECTIVO": "120",
+            "VITALIS_PRICE_ECHEQ": "130", "VITALIS_PAYMENT_ALIAS": "test.alias", "VITALIS_PAYMENT_WHATSAPP": "12345"})
+        self.config_patch.start()
         self.user = SimpleNamespace(id="staff-user", role="admin", is_active=True)
         app = FastAPI()
         app.include_router(appointments.router)
@@ -44,6 +47,7 @@ class TestNewPatientAppointment:
 
     def teardown_method(self):
         self.connection_patch.stop()
+        self.config_patch.stop()
         self.client.close()
         self.engine.dispose()
 
@@ -55,7 +59,7 @@ class TestNewPatientAppointment:
                 "date_of_birth": "1990-05-12", "phone": "+54 9 11 5555-1234",
             },
             "date": "2030-01-02",
-            "time": "06:00",
+            "time": "06:00", "phone": "12345", "payment_method": "transferencia",
         }
         values.update(changes)
         return values
@@ -117,3 +121,18 @@ class TestNewPatientAppointment:
         }))
         assert response.status_code == 422
         assert self.count("patients") == 0
+
+
+    def test_payment_is_required_and_can_be_confirmed_by_staff(self):
+        assert self.client.post("/appointments", json=self.payload()).status_code == 200
+        with self.engine.connect() as db:
+            row = db.execute(text("SELECT id, payment_status, payment_amount FROM appointments")).mappings().first()
+        assert row["payment_status"] == "pending"
+        self.user.role = "patient"
+        assert self.client.post(f"/appointments/{row['id']}/confirm-payment").status_code == 403
+        self.user.role = "secretary"
+        assert self.client.post(f"/appointments/{row['id']}/confirm-payment").status_code == 200
+
+    def test_missing_payment_rejected(self):
+        assert self.client.post("/appointments", json=self.payload(payment_method=None)).status_code == 422
+        assert self.count("appointments") == 0
