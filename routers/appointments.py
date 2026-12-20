@@ -1,6 +1,9 @@
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 import uuid
+import os
+from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
@@ -14,7 +17,27 @@ from models.user import UserSchema
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
 SLOT_MINUTES = 30
 OPENING = time(6, 0)
-LAST_START = time(12, 0)
+LAST_START = time(12, 30)
+ExamType = Literal["preocupacional", "psicofisico", "psicotecnico"]
+PaymentMethod = Literal["transferencia", "efectivo", "echeq"]
+EXAM_DAYS = {"preocupacional": (0, 1, 3), "psicofisico": (2, 4), "psicotecnico": (2, 4)}
+PAYMENT_EXAMS = ("psicofisico", "psicotecnico")
+
+
+def payment_config():
+    prices = {}
+    for method in ("transferencia", "efectivo", "echeq"):
+        raw = os.getenv("VITALIS_PRICE_" + method.upper(), "")
+        try:
+            price = Decimal(raw)
+            if price.is_finite() and price > 0:
+                prices[method] = str(price)
+        except InvalidOperation:
+            pass
+    return {"prices": prices, "alias": os.getenv("VITALIS_PAYMENT_ALIAS", ""),
+            "whatsapp": os.getenv("VITALIS_PAYMENT_WHATSAPP", ""),
+            "complementary_extra": True}
+
 
 
 class AppointmentNewPatient(BaseModel):
@@ -45,6 +68,9 @@ class AppointmentCreate(BaseModel):
     new_patient: AppointmentNewPatient | None = None
     date: date
     time: str
+    exam_type: ExamType = "psicofisico"
+    phone: str | None = None
+    payment_method: PaymentMethod | None = None
 
 
 def _db():
@@ -59,15 +85,15 @@ def _company_id(db, user_id):
     return str(row["id"]) if row else None
 
 
-def _slot_start(slot_date: date, slot_time: str) -> datetime:
+def _slot_start(slot_date: date, slot_time: str, exam_type: ExamType = "psicofisico") -> datetime:
     try:
         parsed = time.fromisoformat(slot_time)
     except ValueError:
         raise HTTPException(status_code=422, detail="El horario seleccionado no es válido")
-    if slot_date.weekday() not in (2, 4):
-        raise HTTPException(status_code=422, detail="Los turnos se realizan los miércoles y viernes")
+    if slot_date.weekday() not in EXAM_DAYS[exam_type]:
+        raise HTTPException(status_code=422, detail="El tipo de examen no corresponde a ese día")
     if parsed < OPENING or parsed > LAST_START or (parsed.minute not in (0, 30)) or parsed.second or parsed.microsecond:
-        raise HTTPException(status_code=422, detail="Elegí un turno entre las 6:00 y las 12:00, cada 30 minutos")
+        raise HTTPException(status_code=422, detail="Elegí un turno entre las 6:00 y las 12:30, cada 30 minutos")
     start_at = datetime.combine(slot_date, parsed)
     now_ar = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).replace(tzinfo=None)
     if start_at <= now_ar:
@@ -88,6 +114,9 @@ def _format(row):
         "start_at": row["start_at"].strftime("%Y-%m-%dT%H:%M:%S"),
         "end_at": row["end_at"].strftime("%Y-%m-%dT%H:%M:%S"),
         "status": row["status"],
+        "exam_type": row["exam_type"], "payment_method": row["payment_method"],
+        "payment_amount": str(row["payment_amount"]) if row["payment_amount"] is not None else None,
+        "booking_phone": row["booking_phone"], "payment_status": row["payment_status"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
     }
 
@@ -131,16 +160,21 @@ async def appointment_patients(current_user: UserSchema = Depends(require_active
         db.close()
 
 
+@router.get("/payment-config")
+async def get_payment_config(current_user: UserSchema = Depends(require_active_user)):
+    return payment_config()
+
+
 @router.get("/available")
-async def available_slots(day: date = Query(..., alias="date"), current_user: UserSchema = Depends(require_active_user)):
+async def available_slots(day: date = Query(..., alias="date"), exam_type: ExamType = "psicofisico", current_user: UserSchema = Depends(require_active_user)):
     if current_user.role not in ("admin", "secretary", "company", "patient"):
         raise HTTPException(status_code=403, detail="No tenés permiso para consultar turnos")
-    if day.weekday() not in (2, 4):
+    if day.weekday() not in EXAM_DAYS[exam_type]:
         return {"date": day.isoformat(), "slots": []}
     db = _db()
     try:
         booked = db.execute(text("SELECT active_slot FROM appointments WHERE active_slot >= :start AND active_slot < :end"), {
-            "start": datetime.combine(day, OPENING), "end": datetime.combine(day, time(12, 30)),
+            "start": datetime.combine(day, OPENING), "end": datetime.combine(day, time(13, 0)),
         }).scalars().all()
         booked_times = {value.strftime("%H:%M") for value in booked if value}
         slots = []
@@ -181,6 +215,7 @@ async def list_appointments(
             params["cid"] = company_id
         rows = db.execute(text(f"""
             SELECT a.id, a.patient_id, a.start_at, a.end_at, a.status, a.created_at,
+                   a.exam_type, a.payment_method, a.payment_amount, a.booking_phone, a.payment_status,
                    p.first_name, p.last_name, p.dni, p.phone, p.user_id, p.company_id,
                    u.email, c.name AS company_name
             FROM appointments a
@@ -203,7 +238,18 @@ async def create_appointment(payload: AppointmentCreate, current_user: UserSchem
         raise HTTPException(status_code=422, detail="Seleccioná un paciente registrado o ingresá los datos del paciente nuevo")
     if payload.new_patient and current_user.role not in ("admin", "secretary"):
         raise HTTPException(status_code=403, detail="Solo administración y secretaría pueden registrar un paciente nuevo desde el calendario")
-    start_at = _slot_start(payload.date, payload.time)
+    start_at = _slot_start(payload.date, payload.time, payload.exam_type)
+    amount = None
+    phone = (payload.phone or (payload.new_patient.phone if payload.new_patient else "") or "").strip()
+    if payload.exam_type in PAYMENT_EXAMS:
+        if not phone:
+            raise HTTPException(status_code=422, detail="El teléfono es obligatorio para este examen")
+        config = payment_config()
+        if not payload.payment_method or payload.payment_method not in config["prices"]:
+            raise HTTPException(status_code=422, detail="Seleccioná un medio de pago con precio configurado")
+        if payload.payment_method == "transferencia" and not (config["alias"] and config["whatsapp"]):
+            raise HTTPException(status_code=503, detail="Vitalis aún no configuró los datos de transferencia")
+        amount = Decimal(config["prices"][payload.payment_method])
     end_at = start_at + timedelta(minutes=SLOT_MINUTES)
     db = _db()
     appointment_id = str(uuid.uuid4())
@@ -217,10 +263,10 @@ async def create_appointment(payload: AppointmentCreate, current_user: UserSchem
             db.execute(text("""
                 INSERT INTO patients (
                     id, first_name, last_name, dni, date_of_birth, phone,
-                    address, social_security, company_id, user_id
+                    address, social_security, company_id, user_id, patient_status
                 ) VALUES (
                     :id, :first_name, :last_name, :dni, :date_of_birth, :phone,
-                    NULL, NULL, NULL, NULL
+                    NULL, NULL, NULL, NULL, 'En proceso'
                 )
             """), {
                 "id": patient_id,
@@ -244,10 +290,13 @@ async def create_appointment(payload: AppointmentCreate, current_user: UserSchem
                 if not company_id or str(patient["company_id"]) != company_id:
                     raise HTTPException(status_code=403, detail="Solo podés reservar para empleados de tu empresa")
         db.execute(text("""
-            INSERT INTO appointments (id, patient_id, created_by_user_id, company_id, start_at, end_at, active_slot, status)
-            VALUES (:id, :pid, :uid, :cid, :start_at, :end_at, :slot, 'booked')
+            INSERT INTO appointments (id, patient_id, created_by_user_id, company_id, start_at, end_at, active_slot, status,
+                exam_type, payment_method, payment_amount, booking_phone, payment_status)
+            VALUES (:id, :pid, :uid, :cid, :start_at, :end_at, :slot, 'booked',
+                :exam_type, :payment_method, :amount, :phone, :payment_status)
         """), {"id": appointment_id, "pid": patient_id, "uid": current_user.id,
-               "cid": patient["company_id"], "start_at": start_at, "end_at": end_at, "slot": start_at})
+               "cid": patient["company_id"], "start_at": start_at, "end_at": end_at, "slot": start_at, "exam_type": payload.exam_type,
+               "payment_method": payload.payment_method if amount is not None else None, "amount": str(amount) if amount is not None else None, "phone": phone or None, "payment_status": "pending" if amount is not None else "not_required"})
         db.commit()
         return {"id": appointment_id, "patient_id": patient_id, "start_at": start_at.isoformat(),
                 "end_at": end_at.isoformat(), "status": "booked", "patient_created": bool(payload.new_patient)}
@@ -289,6 +338,28 @@ async def cancel_appointment(appointment_id: str, current_user: UserSchema = Dep
         db.execute(text("UPDATE appointments SET status = 'cancelled', active_slot = NULL WHERE id = :id"), {"id": appointment_id})
         db.commit()
         return {"id": appointment_id, "status": "cancelled"}
+    except HTTPException:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@router.post("/{appointment_id}/confirm-payment")
+async def confirm_payment(appointment_id: str, current_user: UserSchema = Depends(require_active_user)):
+    if current_user.role not in ("admin", "secretary"):
+        raise HTTPException(status_code=403, detail="Solo el personal de Vitalis puede confirmar pagos")
+    db = _db()
+    try:
+        result = db.execute(text("""
+            UPDATE appointments SET payment_status = 'paid'
+            WHERE id = :id AND status = 'booked' AND payment_method IS NOT NULL
+              AND payment_status = 'pending'
+        """), {"id": appointment_id})
+        if not result.rowcount:
+            raise HTTPException(status_code=409, detail="El turno no tiene un pago pendiente")
+        db.commit()
+        return {"id": appointment_id, "payment_status": "paid"}
     except HTTPException:
         db.rollback()
         raise
