@@ -24,20 +24,34 @@ EXAM_DAYS = {"preocupacional": (0, 1, 3), "psicofisico": (2, 4), "psicotecnico":
 PAYMENT_EXAMS = ("psicofisico", "psicotecnico")
 
 
-def payment_config():
-    prices = {}
-    for method in ("transferencia", "efectivo", "echeq"):
-        raw = os.getenv("VITALIS_PRICE_" + method.upper(), "")
-        try:
-            price = Decimal(raw)
-            if price.is_finite() and price > 0:
-                prices[method] = str(price)
-        except InvalidOperation:
-            pass
-    return {"prices": prices, "alias": os.getenv("VITALIS_PAYMENT_ALIAS", ""),
-            "whatsapp": os.getenv("VITALIS_PAYMENT_WHATSAPP", ""),
-            "complementary_extra": True}
+class PaymentSettings(BaseModel):
+    show_prices: bool = False
+    transferencia: Decimal | None = None
+    efectivo: Decimal | None = None
+    echeq: Decimal | None = None
+    alias: str = ""
+    whatsapp: str = ""
 
+    @field_validator("transferencia", "efectivo", "echeq")
+    @classmethod
+    def validate_price(cls, value):
+        if value is not None and (not value.is_finite() or value <= 0 or value > Decimal("9999999999.99") or value.as_tuple().exponent < -2):
+            raise ValueError("El precio debe ser positivo y tener hasta dos decimales")
+        return value
+
+
+def settings_response(config):
+    return {"show_prices": config["show_prices"], "alias": config["alias"], "whatsapp": config["whatsapp"],
+            **{method: config["prices"].get(method) for method in ("transferencia", "efectivo", "echeq")}}
+
+
+def payment_config(db):
+    row = db.execute(text("SELECT show_prices, transferencia, efectivo, echeq, alias, whatsapp FROM appointment_payment_settings WHERE id = 1")).mappings().first()
+    if not row:
+        return {"show_prices": False, "prices": {}, "alias": "", "whatsapp": ""}
+    return {"show_prices": bool(row["show_prices"]),
+            "prices": {method: str(row[method]) for method in ("transferencia", "efectivo", "echeq") if row[method] is not None},
+            "alias": row["alias"] or "", "whatsapp": row["whatsapp"] or ""}
 
 
 class AppointmentNewPatient(BaseModel):
@@ -162,7 +176,54 @@ async def appointment_patients(current_user: UserSchema = Depends(require_active
 
 @router.get("/payment-config")
 async def get_payment_config(current_user: UserSchema = Depends(require_active_user)):
-    return payment_config()
+    db = _db()
+    try:
+        config = payment_config(db)
+        if not config["show_prices"]:
+            config["prices"] = {}
+        return {**config, "complementary_extra": True}
+    finally:
+        db.close()
+
+
+@router.get("/payment-settings")
+async def get_payment_settings(current_user: UserSchema = Depends(require_active_user)):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo administración puede configurar precios")
+    db = _db()
+    try:
+        return settings_response(payment_config(db))
+    finally:
+        db.close()
+
+
+@router.put("/payment-settings")
+async def update_payment_settings(payload: PaymentSettings, current_user: UserSchema = Depends(require_active_user)):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo administración puede configurar precios")
+    if payload.show_prices and any(getattr(payload, key) is None for key in ("transferencia", "efectivo", "echeq")):
+        raise HTTPException(status_code=422, detail="Completá los tres precios antes de habilitarlos")
+    db = _db()
+    try:
+        values = {**payload.model_dump(), "alias": payload.alias.strip(), "whatsapp": payload.whatsapp.strip()}
+        for method in ("transferencia", "efectivo", "echeq"):
+            if values[method] is not None:
+                values[method] = str(values[method])
+        exists = db.execute(text("SELECT id FROM appointment_payment_settings WHERE id = 1")).first()
+        if not exists:
+            db.execute(text("INSERT INTO appointment_payment_settings (id, show_prices) VALUES (1, 0)"))
+        db.execute(text("""
+            UPDATE appointment_payment_settings SET show_prices = :show_prices,
+              transferencia = :transferencia, efectivo = :efectivo, echeq = :echeq,
+              alias = :alias, whatsapp = :whatsapp WHERE id = 1
+        """), values)
+        db.commit()
+        return settings_response(payment_config(db))
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 @router.get("/available")
@@ -225,7 +286,11 @@ async def list_appointments(
             WHERE {' AND '.join(clauses)}
             ORDER BY a.start_at
         """), params).mappings().all()
-        return [_format(row) for row in rows]
+        result = [_format(row) for row in rows]
+        if not payment_config(db)["show_prices"]:
+            for appointment in result:
+                appointment["payment_amount"] = None
+        return result
     finally:
         db.close()
 
@@ -244,12 +309,19 @@ async def create_appointment(payload: AppointmentCreate, current_user: UserSchem
     if payload.exam_type in PAYMENT_EXAMS:
         if not phone:
             raise HTTPException(status_code=422, detail="El teléfono es obligatorio para este examen")
-        config = payment_config()
-        if not payload.payment_method or payload.payment_method not in config["prices"]:
-            raise HTTPException(status_code=422, detail="Seleccioná un medio de pago con precio configurado")
+        if not payload.payment_method:
+            raise HTTPException(status_code=422, detail="Seleccioná un medio de pago")
+        settings_db = _db()
+        try:
+            config = payment_config(settings_db)
+        finally:
+            settings_db.close()
         if payload.payment_method == "transferencia" and not (config["alias"] and config["whatsapp"]):
             raise HTTPException(status_code=503, detail="Vitalis aún no configuró los datos de transferencia")
-        amount = Decimal(config["prices"][payload.payment_method])
+        if config["show_prices"]:
+            if payload.payment_method not in config["prices"]:
+                raise HTTPException(status_code=503, detail="Vitalis aún no configuró el precio")
+            amount = Decimal(config["prices"][payload.payment_method])
     end_at = start_at + timedelta(minutes=SLOT_MINUTES)
     db = _db()
     appointment_id = str(uuid.uuid4())
@@ -296,7 +368,7 @@ async def create_appointment(payload: AppointmentCreate, current_user: UserSchem
                 :exam_type, :payment_method, :amount, :phone, :payment_status)
         """), {"id": appointment_id, "pid": patient_id, "uid": current_user.id,
                "cid": patient["company_id"], "start_at": start_at, "end_at": end_at, "slot": start_at, "exam_type": payload.exam_type,
-               "payment_method": payload.payment_method if amount is not None else None, "amount": str(amount) if amount is not None else None, "phone": phone or None, "payment_status": "pending" if amount is not None else "not_required"})
+               "payment_method": payload.payment_method if payload.exam_type in PAYMENT_EXAMS else None, "amount": str(amount) if amount is not None else None, "phone": phone or None, "payment_status": "pending" if payload.exam_type in PAYMENT_EXAMS else "not_required"})
         db.commit()
         return {"id": appointment_id, "patient_id": patient_id, "start_at": start_at.isoformat(),
                 "end_at": end_at.isoformat(), "status": "booked", "patient_created": bool(payload.new_patient)}
@@ -365,3 +437,4 @@ async def confirm_payment(appointment_id: str, current_user: UserSchema = Depend
         raise
     finally:
         db.close()
+
