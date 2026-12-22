@@ -34,9 +34,15 @@ class TestNewPatientAppointment:
                     active_slot DATETIME UNIQUE, status TEXT, exam_type TEXT, payment_method TEXT, payment_amount NUMERIC, booking_phone TEXT, payment_status TEXT
                 )
             """))
-        self.config_patch = patch.dict(os.environ, {"VITALIS_PRICE_TRANSFERENCIA": "100", "VITALIS_PRICE_EFECTIVO": "120",
-            "VITALIS_PRICE_ECHEQ": "130", "VITALIS_PAYMENT_ALIAS": "test.alias", "VITALIS_PAYMENT_WHATSAPP": "12345"})
-        self.config_patch.start()
+            db.execute(text("""
+                CREATE TABLE appointment_payment_settings (
+                    id INTEGER PRIMARY KEY, show_prices BOOLEAN, transferencia NUMERIC,
+                    efectivo NUMERIC, echeq NUMERIC, alias TEXT, whatsapp TEXT
+                )
+            """))
+            db.execute(text("""
+                INSERT INTO appointment_payment_settings VALUES (1, 0, 100, 120, 130, 'test.alias', '12345')
+            """))
         self.user = SimpleNamespace(id="staff-user", role="admin", is_active=True)
         app = FastAPI()
         app.include_router(appointments.router)
@@ -47,7 +53,6 @@ class TestNewPatientAppointment:
 
     def teardown_method(self):
         self.connection_patch.stop()
-        self.config_patch.stop()
         self.client.close()
         self.engine.dispose()
 
@@ -136,3 +141,31 @@ class TestNewPatientAppointment:
     def test_missing_payment_rejected(self):
         assert self.client.post("/appointments", json=self.payload(payment_method=None)).status_code == 422
         assert self.count("appointments") == 0
+
+
+    def test_hidden_prices_do_not_block_booking_or_leak(self):
+        config = self.client.get("/appointments/payment-config").json()
+        assert config["show_prices"] is False
+        assert config["prices"] == {}
+        assert self.client.post("/appointments", json=self.payload()).status_code == 200
+        with self.engine.connect() as db:
+            row = db.execute(text("SELECT payment_amount, payment_status FROM appointments")).mappings().one()
+            assert row["payment_amount"] is None
+            assert row["payment_status"] == "pending"
+
+    def test_only_admin_can_edit_and_enable_prices(self):
+        settings = {"show_prices": True, "transferencia": "100", "efectivo": "120", "echeq": "130", "alias": "test.alias", "whatsapp": "12345"}
+        self.user.role = "secretary"
+        assert self.client.get("/appointments/payment-settings").status_code == 403
+        assert self.client.put("/appointments/payment-settings", json=settings).status_code == 403
+        self.user.role = "admin"
+        assert self.client.put("/appointments/payment-settings", json=settings).status_code == 200
+        config = self.client.get("/appointments/payment-config").json()
+        assert config["show_prices"] is True
+        assert set(config["prices"]) == {"transferencia", "efectivo", "echeq"}
+        assert self.client.post("/appointments", json=self.payload()).status_code == 200
+        with self.engine.connect() as db:
+            assert db.execute(text("SELECT payment_amount FROM appointments")).scalar_one() == 100
+
+    def test_cannot_enable_incomplete_prices(self):
+        assert self.client.put("/appointments/payment-settings", json={"show_prices": True}).status_code == 422
