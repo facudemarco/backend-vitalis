@@ -10,6 +10,7 @@ from routers.medical_record_psychotechnical import router as routerPsychophysica
 from routers.studies import router as routerStudies
 from routers.support import router as routerSupport
 from routers.appointments import router as routerAppointments
+from routers.notifications import router as routerNotifications
 from fastapi.middleware.cors import CORSMiddleware
 import os
 
@@ -53,3 +54,5 @@ app.include_router(routerPsychophysicalMedicalRecords)
 app.include_router(routerStudies)
 app.include_router(routerSupport)
 app.include_router(routerAppointments)
+app.include_router(routerNotifications)
+

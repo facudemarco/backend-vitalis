@@ -20,6 +20,18 @@ class TicketResponse(BaseModel):
 
 # ==================== HELPERS ====================
 
+# Resolve the actual company from the ticket owner, including historical tickets.
+# The scalar lookup keeps a ticket unique even if legacy data has duplicate owners.
+_TICKET_SELECT = """
+    SELECT t.id, t.subject, t.body, t.status, t.user_id, t.user_role,
+           t.response, t.created_at, t.updated_at,
+           CASE WHEN t.user_role = 'company' THEN (
+               SELECT c.name FROM companies c WHERE c.owner_user_id = t.user_id
+               ORDER BY c.id LIMIT 1
+           ) END AS company_name
+    FROM support_tickets t
+"""
+
 def _format_ticket(row) -> dict:
     """Formats ticket database row to dict"""
     return {
@@ -29,6 +41,7 @@ def _format_ticket(row) -> dict:
         "status": row["status"],
         "user_id": row["user_id"],
         "user_role": row["user_role"],
+        "company_name": row["company_name"],
         "response": row["response"],
         "created_at": str(row["created_at"]) if row["created_at"] else None,
         "updated_at": str(row["updated_at"]) if row["updated_at"] else None,
@@ -67,10 +80,8 @@ async def create_ticket(
         db.commit()
         
         # Fetch the created ticket to return it
-        row = db.execute(text("""
-            SELECT id, subject, body, status, user_id, user_role, response, created_at, updated_at
-            FROM support_tickets
-            WHERE id = :id
+        row = db.execute(text(_TICKET_SELECT + """
+            WHERE t.id = :id
         """), {"id": ticket_id}).mappings().first()
         
         if not row:
@@ -93,10 +104,8 @@ async def get_all_tickets(
         raise HTTPException(status_code=500, detail="Database connection error")
         
     try:
-        rows = db.execute(text("""
-            SELECT id, subject, body, status, user_id, user_role, response, created_at, updated_at
-            FROM support_tickets
-            ORDER BY created_at DESC
+        rows = db.execute(text(_TICKET_SELECT + """
+            ORDER BY t.created_at DESC
         """)).mappings().all()
         
         tickets = [_format_ticket(row) for row in rows]
@@ -116,11 +125,9 @@ async def get_my_tickets(
         raise HTTPException(status_code=500, detail="Database connection error")
         
     try:
-        rows = db.execute(text("""
-            SELECT id, subject, body, status, user_id, user_role, response, created_at, updated_at
-            FROM support_tickets
-            WHERE user_id = :user_id
-            ORDER BY created_at DESC
+        rows = db.execute(text(_TICKET_SELECT + """
+            WHERE t.user_id = :user_id
+            ORDER BY t.created_at DESC
         """), {"user_id": current_user.id}).mappings().all()
         
         tickets = [_format_ticket(row) for row in rows]
@@ -141,10 +148,8 @@ async def get_ticket_by_id(
         raise HTTPException(status_code=500, detail="Database connection error")
         
     try:
-        row = db.execute(text("""
-            SELECT id, subject, body, status, user_id, user_role, response, created_at, updated_at
-            FROM support_tickets
-            WHERE id = :id
+        row = db.execute(text(_TICKET_SELECT + """
+            WHERE t.id = :id
         """), {"id": ticket_id}).mappings().first()
         
         if not row:
@@ -197,10 +202,8 @@ async def respond_ticket(
         db.commit()
         
         # Return updated ticket
-        updated_row = db.execute(text("""
-            SELECT id, subject, body, status, user_id, user_role, response, created_at, updated_at
-            FROM support_tickets
-            WHERE id = :id
+        updated_row = db.execute(text(_TICKET_SELECT + """
+            WHERE t.id = :id
         """), {"id": ticket_id}).mappings().first()
         
         return _format_ticket(updated_row)
@@ -211,3 +214,4 @@ async def respond_ticket(
         raise HTTPException(status_code=500, detail="Error responding to ticket: " + str(e))
     finally:
         db.close()
+

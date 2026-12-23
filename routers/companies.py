@@ -4,6 +4,7 @@ from auth.authentication import require_roles, require_active_user
 from Database.getConnection import getConnectionForLogin
 from sqlalchemy import text
 import uuid
+from routers.notifications import notify_employee_created
 from services.data_deletion import (
     company_deletion_roots,
     delete_related_records,
@@ -177,6 +178,10 @@ async def create_employee(
             "user_id": user_id,
             "study_type": study_type,
         })
+        # Only employee registrations initiated by the company generate alerts.
+        # Keep the insert in the same transaction as the employee.
+        if current_user.role == "company":
+            notify_employee_created(db, patient_id, company_id)
         db.commit()
         
         return {
@@ -350,3 +355,4 @@ async def delete_employee(
         raise HTTPException(status_code=500, detail="Error deleting employee and related data: " + str(e))
     finally:
         db.close()
+
