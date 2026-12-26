@@ -4,7 +4,8 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import text
+
+from services.medical_record_sections import read_unique_sections
 
 IGNORED_SECTIONS = {
     "medical_record_data_img", "medical_record_signatures",
@@ -50,16 +51,22 @@ def _equal(expected, actual):
 
 
 def verify_persisted(db, record_id, payload):
+    expected = {}
     for table, fields in payload.items():
         if table in IGNORED_SECTIONS or not table.startswith("medical_record_") or not isinstance(fields, dict):
             continue
         values = {name: value for name, value in fields.items() if name not in SERVER_FIELDS}
-        if not values:
-            continue
-        rows = db.execute(text(f"SELECT * FROM {table} WHERE medical_record_id = :rid"), {"rid": record_id}).mappings().all()
-        # Multiple rows make GET's LIMIT 1 ambiguous; never confirm that save.
-        if len(rows) != 1 or any(not _equal(value, rows[0].get(name)) for name, value in values.items()):
-            raise HTTPException(status_code=503, detail={
-                "code": "medical_record_persistence_mismatch",
-                "message": "No se pudo confirmar el guardado completo. El borrador se conserva; contactá a administración.",
-            })
+        if values:
+            expected[table] = values
+    if not expected:
+        return
+    # Multiple rows make GET's LIMIT 1 ambiguous; never confirm that save.
+    saved = read_unique_sections(db, record_id, list(expected))
+    if saved is None or any(
+        not _equal(value, saved[table].get(name))
+        for table, values in expected.items() for name, value in values.items()
+    ):
+        raise HTTPException(status_code=503, detail={
+            "code": "medical_record_persistence_mismatch",
+            "message": "No se pudo confirmar el guardado completo. El borrador se conserva; contactá a administración.",
+        })

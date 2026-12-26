@@ -11,12 +11,20 @@ LABELS = {"phone": "Teléfono", "education_level": "Estudios", "sector": "Sector
 def get_section_schema(db, table):
     cache = db.info.setdefault("medical_record_schema", {})
     if table not in cache:
-        cache[table] = db.execute(text("""
-            SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE,
+        # Read every section announced by the preflight in one round trip.
+        tables = {table, *db.info.get("medical_record_tables", ())}
+        for name in tables:
+            cache.setdefault(name, [])
+        names = {f"t{i}": name for i, name in enumerate(sorted(tables))}
+        rows = db.execute(text(f"""
+            SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE,
                    COLUMN_DEFAULT, EXTRA, CHARACTER_MAXIMUM_LENGTH
             FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name
-        """), {"table_name": table}).mappings().all()
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ({", ".join(f":{key}" for key in names)})
+            ORDER BY TABLE_NAME, ORDINAL_POSITION
+        """), names).mappings().all()
+        for row in rows:
+            cache[row["TABLE_NAME"]].append(row)
     return cache[table]
 
 
@@ -59,9 +67,11 @@ def validate_section_data(db, table, data, check_required=True):
 
 
 def preflight_medical_record(db, payload):
-    for table, data in payload.items():
-        if table.startswith("medical_record_") and isinstance(data, dict) and data:
-            validate_section_data(db, table, data, check_required=False)
+    sections = {table: data for table, data in payload.items()
+                if table.startswith("medical_record_") and isinstance(data, dict) and data}
+    db.info["medical_record_tables"] = tuple(sections)
+    for table, data in sections.items():
+        validate_section_data(db, table, data, check_required=False)
 
 
 def database_save_error(exc, operation):
