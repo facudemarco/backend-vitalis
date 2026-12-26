@@ -95,7 +95,7 @@ async def create_ticket(
         db.close()
 
 @router.get("/tickets", response_model=dict)
-async def get_all_tickets(
+def get_all_tickets(
     current_user: UserSchema = Depends(require_roles("admin", "secretary"))
 ):
     """List all tickets for admin/secretary"""
@@ -116,7 +116,7 @@ async def get_all_tickets(
         db.close()
 
 @router.get("/my-tickets", response_model=dict)
-async def get_my_tickets(
+def get_my_tickets(
     current_user: UserSchema = Depends(require_active_user)
 ):
     """List tickets for the current company or patient"""
@@ -138,7 +138,7 @@ async def get_my_tickets(
         db.close()
 
 @router.get("/tickets/{ticket_id}", response_model=dict)
-async def get_ticket_by_id(
+def get_ticket_by_id(
     ticket_id: str,
     current_user: UserSchema = Depends(require_active_user)
 ):

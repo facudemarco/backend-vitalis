@@ -70,7 +70,8 @@ def get_current_user(request: Request):
             detail="Invalid token payload",
         )
 
-    with engine.begin() as conn:
+    # Solo lectura: connect() evita el COMMIT adicional de begin().
+    with engine.connect() as conn:
         row = conn.execute(
             text("SELECT * FROM users WHERE id = :id"),
             {"id": user_id},

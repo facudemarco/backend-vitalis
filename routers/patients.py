@@ -40,7 +40,7 @@ def _format_patient(row) -> dict:
 # ==================== GET PATIENTS ====================
 
 @router.get("/", tags=["Patients"])
-async def get_patients(
+def get_patients(
     company_id: str = Query(None),
     user_id: str = Query(None),
     dni: str = Query(None),
@@ -125,7 +125,7 @@ async def get_patients(
         db.close()
 
 @router.get("/getPatients", tags=["Patients"])
-async def getPatients(current_user: User = Depends(require_active_user)):
+def getPatients(current_user: User = Depends(require_active_user)):
     """Obtener todos los pacientes"""
     db = getConnectionForLogin()
     if db is None:
@@ -220,7 +220,7 @@ async def update_patient_status(
 
 
 @router.get("/{patient_id}", tags=["Patients"])
-async def get_patient_by_id(patient_id: str, current_user: User = Depends(require_active_user)):
+def get_patient_by_id(patient_id: str, current_user: User = Depends(require_active_user)):
     """Obtener detalles de paciente
     
     - Paciente mismo (si es usuario)
@@ -389,7 +389,7 @@ async def update_patient(
 
 
 @router.get("/{patient_id}/deletion-summary", tags=["Patients"])
-async def get_patient_deletion_summary(
+def get_patient_deletion_summary(
     patient_id: str,
     current_user: User = Depends(require_roles("admin")),
 ):

@@ -294,7 +294,7 @@ async def create_study(
         db.close()
 
 @router.get("/patient/{patient_id}", tags=["Studies"])
-async def get_studies(patient_id: str, current_user: User = Depends(require_active_user)):
+def get_studies(patient_id: str, current_user: User = Depends(require_active_user)):
     db = getConnectionForLogin()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection error")
@@ -375,7 +375,7 @@ async def get_studies(patient_id: str, current_user: User = Depends(require_acti
         db.close()
 
 @router.get("/{study_id}", tags=["Studies"])
-async def get_study(study_id: str, current_user: User = Depends(require_active_user)):
+def get_study(study_id: str, current_user: User = Depends(require_active_user)):
     db = getConnectionForLogin()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection error")
@@ -440,7 +440,7 @@ async def get_study(study_id: str, current_user: User = Depends(require_active_u
         db.close()
 
 @router.get("/files/{study_id}", tags=["Studies"])
-async def get_study_file_link(
+def get_study_file_link(
     study_id: str,
     current_user: User = Depends(require_active_user),
 ):
@@ -494,7 +494,7 @@ async def get_study_file_link(
 
 
 @router.get("/files/public/{filename}", tags=["Studies"])
-async def download_study_file(filename: str, current_user: User = Depends(require_active_user)):
+def download_study_file(filename: str, current_user: User = Depends(require_active_user)):
     """Keep existing file URLs while checking publication and ownership."""
     if Path(filename).name != filename or "\\" in filename:
         raise HTTPException(status_code=404, detail="File not found")
@@ -840,7 +840,7 @@ async def create_study_category(
         db.close()
         
 @router.get("/admin/get_study_categories", tags=["Studies Admin"])
-async def get_study_categories():
+def get_study_categories():
     db = getConnectionForLogin()
     if db is None:
         raise HTTPException(status_code=500, detail="Database connection error")

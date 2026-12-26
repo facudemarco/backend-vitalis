@@ -18,6 +18,7 @@ from sqlalchemy import text
 from services.patient_access import require_patient_access
 from services.medical_record_validation import validate_section_data, preflight_medical_record, database_save_error
 from services.medical_record_persistence import reject_unknown_fields, verify_persisted
+from services.medical_record_sections import existing_section_ids, read_patient_records
 from datetime import datetime
 from typing import List, Optional, Annotated, Any, Dict
 from pydantic import Json, ValidationError, BeforeValidator
@@ -507,8 +508,23 @@ async def create_medical_record(
         db.close()
 
 
+def _with_data_images(db, records):
+    """Attach medical_record_data_img, which hangs from medical_record_data."""
+    data_ids = {r["medical_record_data"]["id"]: r for r in records if r.get("medical_record_data")}
+    if data_ids:
+        columns = ", ".join(f":d{i}" for i in range(len(data_ids)))
+        rows = db.execute(
+            text(f"SELECT * FROM medical_record_data_img WHERE medical_record_data_id IN ({columns}) ORDER BY id"),
+            {f"d{i}": data_id for i, data_id in enumerate(data_ids)},
+        ).mappings().all()
+        for row in rows:
+            image = {**row, "id": str(row["id"])}
+            data_ids[str(image["medical_record_data_id"])].setdefault("medical_record_data_img", image)
+    return records
+
+
 @router.get("/patient/{patient_id}", response_model=List[MedicalRecordFullResponse])
-async def get_medical_records_by_patient(
+def get_medical_records_by_patient(
     patient_id: str,
     current_user: UserSchema = Depends(require_active_user)
 ):
@@ -519,15 +535,6 @@ async def get_medical_records_by_patient(
     try:
 
         require_patient_access(db, current_user, patient_id)
-        # Get all parent records
-        records = db.execute(
-            text("SELECT id, patient_id FROM medical_record WHERE patient_id = :pid ORDER BY updated_at DESC, id DESC"),
-            {"pid": patient_id}
-        ).mappings().all()
-        
-
-        response_list = []
-        
         table_names = [
             "medical_record_bucodental_exam", "medical_record_cardiovascular_exam", "medical_record_clinical_exam",
             "medical_record_data", "medical_record_data_img", "medical_record_derivations", "medical_record_digestive_exam",
@@ -540,6 +547,20 @@ async def get_medical_records_by_patient(
             "medical_record_skin_exam", "medical_record_studies", "medical_record_surgerys", "medical_record_laboral_signatures", "medical_record_cuestionario_riesgos", "medical_record_ddjj", "medical_record_neuro_medical_exam", "medical_record_oftalmologico_medical_exam", "medical_record_ophthalmology", "medical_record_patient_signatures", "medical_record_medical_responsable_signatures"
         ]
         
+        section_tables = [table for table in table_names if table != "medical_record_data_img"]
+        try:
+            return _with_data_images(db, read_patient_records(db, patient_id, section_tables))
+        except Exception as e:
+            # Keep tolerating an unavailable section: read them one by one.
+            logging.getLogger(__name__).warning("medical_record_joined_read_failed exception=%s", type(e).__name__)
+
+        # Get all parent records
+        records = db.execute(
+            text("SELECT id, patient_id FROM medical_record WHERE patient_id = :pid ORDER BY updated_at DESC, id DESC"),
+            {"pid": patient_id}
+        ).mappings().all()
+        response_list = []
+
         for rec in records:
             full_rec = dict(rec) # Start with id, patient_id
             
@@ -759,33 +780,34 @@ async def update_medical_record(
         # Necesitamos capturar el ID de medical_record_data si existe o se crea
         # para poder asociar la imagen data_img
         mr_data_id = None 
+        separate_sections = ["medical_record_signatures", "medical_record_laboral_signatures", "medical_record_patient_signatures", "medical_record_data_img"]
+        existing_ids = existing_section_ids(db, record_id, [
+            name for name, value in model_dump.items()
+            if name not in separate_sections and (value or name == "medical_record_data")
+        ])
 
         for field_name, field_value in model_dump.items():
-            if field_name in ["medical_record_signatures", "medical_record_laboral_signatures", "medical_record_patient_signatures", "medical_record_data_img"]:
+            if field_name in separate_sections:
                 continue 
 
             # Lógica especial para capturar el ID de medical_record_data
             if field_name == "medical_record_data":
                 # Verificamos si existe
-                existing_data = db.execute(text("SELECT id FROM medical_record_data WHERE medical_record_id = :rid"), {"rid": record_id}).mappings().first()
-                if existing_data:
-                    mr_data_id = str(existing_data["id"]) 
+                if existing_ids[field_name] is not None:
+                    mr_data_id = str(existing_ids[field_name])
                 else:
                     # New ID if inserted
                     mr_data_id = str(uuid.uuid4())
 
             if field_value:
                  # Check existence
-                 existing_sub = db.execute(
-                     text(f"SELECT id FROM {field_name} WHERE medical_record_id = :rid LIMIT 1"),
-                     {"rid": record_id}
-                 ).mappings().first()
+                 existing_id = existing_ids[field_name]
 
-                 if existing_sub:
+                 if existing_id is not None:
                      # UPDATE
                      validation_data = {
                          **field_value,
-                         "id": existing_sub["id"],
+                         "id": existing_id,
                          "medical_record_id": record_id,
                      }
                      _validate_required_columns(db, field_name, validation_data)
