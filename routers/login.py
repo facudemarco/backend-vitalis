@@ -20,7 +20,7 @@ router = APIRouter()
 # Login
 
 @router.post("/login", tags=["login"])
-async def login(response: Response, email: str = Form(...), password: str = Form(...)):
+def login(response: Response, email: str = Form(...), password: str = Form(...)):
     user = authenticate_user(email, password)
     if not user:
         raise HTTPException(status_code=400, detail="Incorrect email or password")
@@ -51,7 +51,7 @@ async def logout(response: Response):
     return {"detail": "Logged out successfully"}
 
 @router.get("/me", tags=["login"])
-async def read_current_user(current_user: UserSchema = Depends(require_active_user)):
+def read_current_user(current_user: UserSchema = Depends(require_active_user)):
     profile = resolve_profile_ids(str(current_user.id), str(current_user.role))
     return {
         "user": current_user,
@@ -94,14 +94,14 @@ def medical_session_response(response, user, patient_id, expected_user_id=None):
 
 
 @router.post("/medical-session/{patient_id}", tags=["login"])
-async def begin_medical_session(patient_id: str, response: Response,
+def begin_medical_session(patient_id: str, response: Response,
     expected_user_id: Optional[str] = Form(None),
     current_user: UserSchema = Depends(require_active_user)):
     return medical_session_response(response, current_user, patient_id, expected_user_id)
 
 
 @router.post("/medical-session/{patient_id}/reauthenticate", tags=["login"])
-async def reauthenticate_medical_session(patient_id: str, response: Response,
+def reauthenticate_medical_session(patient_id: str, response: Response,
     email: str = Form(...), password: str = Form(...), expected_user_id: Optional[str] = Form(None)):
     user = authenticate_user(email, password)
     if not user:

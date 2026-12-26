@@ -48,7 +48,7 @@ def _format_record(row: Any) -> dict[str, Any]:
 
 
 @router.get("/patient/{patient_id}")
-async def list_patient_records(
+def list_patient_records(
     patient_id: str,
     current_user: UserSchema = StaffRole,
 ):

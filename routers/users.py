@@ -29,7 +29,7 @@ def _format_user(row) -> dict:
 # ==================== GET USERS ====================
 
 @router.get("/", tags=["Admin - Users"])
-async def get_users(current_user: User = Depends(require_roles("admin"))):
+def get_users(current_user: User = Depends(require_roles("admin"))):
     """Listar todos los usuarios (solo admin)"""
     db = getConnectionForLogin()
     if db is None:
@@ -56,7 +56,7 @@ async def get_users(current_user: User = Depends(require_roles("admin"))):
         db.close()
 
 @router.get("/getAdmins", tags=["Admin - Users"])
-async def get_admins(current_user: User = Depends(require_roles("admin"))):
+def get_admins(current_user: User = Depends(require_roles("admin"))):
     """Obtener admins (solo admin)"""
     db = getConnectionForLogin()
     if db is None:
@@ -83,7 +83,7 @@ async def get_admins(current_user: User = Depends(require_roles("admin"))):
         db.close()
 
 @router.get("/getProfessionals", tags=["Admin - Users"])
-async def get_professionals(current_user: User = Depends(require_roles("admin"))):
+def get_professionals(current_user: User = Depends(require_roles("admin"))):
     """Obtener profesionales (solo admin)"""
     db = getConnectionForLogin()
     if db is None:
@@ -118,7 +118,7 @@ async def get_professionals(current_user: User = Depends(require_roles("admin"))
         db.close()
 
 @router.get("/getSecretaries", tags=["Admin - Users"])
-async def get_secretaries(current_user: User = Depends(require_roles("admin"))):
+def get_secretaries(current_user: User = Depends(require_roles("admin"))):
     """Obtener secretarias (solo admin)"""
     db = getConnectionForLogin()
     if db is None:
@@ -145,7 +145,7 @@ async def get_secretaries(current_user: User = Depends(require_roles("admin"))):
         db.close()
 
 @router.get("/state/{state}", tags=["Admin - Users"])
-async def get_users_by_state(state: str, current_user: User = Depends(require_roles("admin"))):
+def get_users_by_state(state: str, current_user: User = Depends(require_roles("admin"))):
     """Filtrar usuarios por estado (true/false) (solo admin)"""
     if state.lower() not in ("true", "false"):
         raise HTTPException(status_code=400, detail="State must be 'true' or 'false'")
@@ -177,7 +177,7 @@ async def get_users_by_state(state: str, current_user: User = Depends(require_ro
         db.close()
 
 @router.get("/role/{role}", tags=["Admin - Users"])
-async def get_users_by_role(role: str, current_user: User = Depends(require_roles("admin"))):
+def get_users_by_role(role: str, current_user: User = Depends(require_roles("admin"))):
     """Filtrar usuarios por rol (solo admin)"""
     valid_roles = ["admin", "company", "professional", "patient", "secretary"]
     if role.lower() not in valid_roles:
@@ -208,7 +208,7 @@ async def get_users_by_role(role: str, current_user: User = Depends(require_role
         db.close()
 
 @router.get("/getProfessionalsForSecretary", tags=["Get - Secretary"])
-async def get_professionals(current_user: User = Depends(require_roles("secretary"))):
+def get_professionals(current_user: User = Depends(require_roles("secretary"))):
     """Obtener todos los profesionales"""
     db = getConnectionForLogin()
     if db is None:
@@ -243,7 +243,7 @@ async def get_professionals(current_user: User = Depends(require_roles("secretar
         db.close()
 
 @router.get("/getUsersForSecretary", tags=["Get - Secretary"])
-async def get_users(current_user: User = Depends(require_roles("secretary"))):
+def get_users(current_user: User = Depends(require_roles("secretary"))):
     """Obtener todos los usuarios"""
     db = getConnectionForLogin()
     if db is None:
@@ -276,7 +276,7 @@ async def get_users(current_user: User = Depends(require_roles("secretary"))):
         db.close()
 
 @router.get("/{user_id}", tags=["Admin - Users"])
-async def get_user_by_id(user_id: str, current_user: User = Depends(require_roles("admin"))):
+def get_user_by_id(user_id: str, current_user: User = Depends(require_roles("admin"))):
     """Obtener usuario por ID (solo admin)"""
     db = getConnectionForLogin()
     if db is None:
@@ -791,7 +791,7 @@ async def deactivate_user(user_id: str, current_user: User = Depends(require_rol
         db.close()
 
 @router.get("/{user_id}/deletion-summary", tags=["Admin - Users"])
-async def get_user_deletion_summary(
+def get_user_deletion_summary(
     user_id: str,
     current_user: User = Depends(require_roles("admin")),
 ):

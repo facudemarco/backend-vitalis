@@ -136,7 +136,7 @@ def _format(row):
 
 
 @router.get("/patients")
-async def appointment_patients(current_user: UserSchema = Depends(require_active_user)):
+def appointment_patients(current_user: UserSchema = Depends(require_active_user)):
     """Patients eligible for booking, scoped to the caller's role and company."""
     db = _db()
     try:
@@ -175,7 +175,7 @@ async def appointment_patients(current_user: UserSchema = Depends(require_active
 
 
 @router.get("/payment-config")
-async def get_payment_config(current_user: UserSchema = Depends(require_active_user)):
+def get_payment_config(current_user: UserSchema = Depends(require_active_user)):
     db = _db()
     try:
         config = payment_config(db)
@@ -187,7 +187,7 @@ async def get_payment_config(current_user: UserSchema = Depends(require_active_u
 
 
 @router.get("/payment-settings")
-async def get_payment_settings(current_user: UserSchema = Depends(require_active_user)):
+def get_payment_settings(current_user: UserSchema = Depends(require_active_user)):
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Solo administración puede configurar precios")
     db = _db()
@@ -227,7 +227,7 @@ async def update_payment_settings(payload: PaymentSettings, current_user: UserSc
 
 
 @router.get("/available")
-async def available_slots(day: date = Query(..., alias="date"), exam_type: ExamType = "psicofisico", current_user: UserSchema = Depends(require_active_user)):
+def available_slots(day: date = Query(..., alias="date"), exam_type: ExamType = "psicofisico", current_user: UserSchema = Depends(require_active_user)):
     if current_user.role not in ("admin", "secretary", "company", "patient"):
         raise HTTPException(status_code=403, detail="No tenés permiso para consultar turnos")
     if day.weekday() not in EXAM_DAYS[exam_type]:
@@ -253,7 +253,7 @@ async def available_slots(day: date = Query(..., alias="date"), exam_type: ExamT
 
 
 @router.get("")
-async def list_appointments(
+def list_appointments(
     start: date = Query(...), end: date = Query(...),
     current_user: UserSchema = Depends(require_active_user),
 ):

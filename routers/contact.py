@@ -43,6 +43,6 @@ def sendEmail(form_data: FormData):
         raise HTTPException(status_code=500, detail="Error al enviar el correo")
 
 @router.post("/formContact")
-async def send_email(form_data: FormData):
+def send_email(form_data: FormData):
     sendEmail(form_data)
     return {"message": "Formulario enviado exitosamente"}

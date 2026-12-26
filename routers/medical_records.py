@@ -524,7 +524,7 @@ def _with_data_images(db, records):
 
 
 @router.get("/patient/{patient_id}", response_model=List[MedicalRecordFullResponse])
-async def get_medical_records_by_patient(
+def get_medical_records_by_patient(
     patient_id: str,
     current_user: UserSchema = Depends(require_active_user)
 ):

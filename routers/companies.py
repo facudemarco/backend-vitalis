@@ -33,7 +33,7 @@ def _format_company(row) -> dict:
 # ==================== GET COMPANIES ====================
 
 @router.get("/", tags=["Companies"])
-async def get_companies(current_user: User = Depends(require_active_user)):
+def get_companies(current_user: User = Depends(require_active_user)):
     """Listar empresas (admin ve todas, owners ven solo la suya)"""
     db = getConnectionForLogin()
     if db is None:
@@ -66,7 +66,7 @@ async def get_companies(current_user: User = Depends(require_active_user)):
         db.close()
 
 @router.get("/{company_id}", tags=["Companies"])
-async def get_company_by_id(company_id: str, current_user: User = Depends(require_active_user)):
+def get_company_by_id(company_id: str, current_user: User = Depends(require_active_user)):
     """Obtener detalles de empresa (admin y owner)"""
     db = getConnectionForLogin()
     if db is None:
@@ -201,7 +201,7 @@ async def create_employee(
 # ==================== DELETION PREVIEWS AND ADMIN DELETION ====================
 
 @router.get("/{company_id}/deletion-summary", tags=["Companies"])
-async def get_company_deletion_summary(
+def get_company_deletion_summary(
     company_id: str,
     current_user: User = Depends(require_roles("admin")),
 ):
@@ -284,7 +284,7 @@ async def delete_company(
 
 
 @router.get("/{company_id}/employees/{patient_id}/deletion-summary", tags=["Companies"])
-async def get_employee_deletion_summary(
+def get_employee_deletion_summary(
     company_id: str,
     patient_id: str,
     current_user: User = Depends(require_roles("admin")),
