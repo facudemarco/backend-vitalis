@@ -795,6 +795,7 @@ async def create_study_category(
     name: str = Form(...),
     requires_report: bool = Form(True),
     image: UploadFile = File(None),
+    current_user: User = Depends(require_roles("admin", "secretary")),
 ):
     db = getConnectionForLogin()
     if db is None:
@@ -870,6 +871,7 @@ async def update_study_category(
     name: str = Form(...),
     requires_report: bool = Form(True),
     image: UploadFile = File(None),
+    current_user: User = Depends(require_roles("admin", "secretary")),
 ):
     db = getConnectionForLogin()
     if db is None:
@@ -938,7 +940,7 @@ async def update_study_category(
 @router.delete("/admin/delete_study_category/{study_id}", tags=["Studies Admin"])
 async def delete_study_category(
     study_id: str,
-    current_user: User = Depends(require_roles("admin", "secretary"))
+    current_user: User = Depends(require_roles("admin"))
 ):
     db = getConnectionForLogin()
     if db is None:
